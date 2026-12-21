@@ -293,6 +293,7 @@ struct AccountSignOut: Equatable {
     info.address.map { pendingAddresses.contains($0) } ?? false
   }
   #if DAYPICK_TEST
+  var manualStorySync = false
   private(set) var mergeReview: MergeReview?
   func cancelReview() { mergeReview = nil }
   #endif
@@ -692,6 +693,9 @@ struct AccountSignOut: Equatable {
     }
     guard !queuedStories.isEmpty else { return }
     idleTimer?.cancel()
+    #if DAYPICK_TEST
+    if manualStorySync { return }
+    #endif
     let delay = syncDelay
     idleTimer = Task { [weak self] in
       do {

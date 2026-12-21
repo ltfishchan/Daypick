@@ -120,7 +120,12 @@ sealed partial class Shell
     }
     void Guard(Action action)
     {
+#if DAYPICK_SMOKE
+        // Let the smoke entry point report the exception and exit with failure.
+        action();
+#else
         try { action(); } catch (Exception ex) { Warn(ex); }
+#endif
     }
     void Warn(Exception ex) => Toast(ex is InvalidDataException ? L(ex.Message) : L("操作未完成。请检查数据格式和网络后重试。"));
     void Menu(FrameworkElement owner, params (string label, Action action)[] entries)

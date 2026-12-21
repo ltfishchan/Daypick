@@ -1,0 +1,84 @@
+name: PR checks
+
+'on':
+  pull_request:
+    branches: [main, develop]
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daypick-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: Security / tracked files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scan the merge snapshot with Gitleaks
+        shell: bash
+        run: |
+          # Keep PR-supplied configuration and ignore files below the scan root.
+          git checkout-index --all --prefix="$RUNNER_TEMP/scan/tree/"
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz' | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+          ./gitleaks dir scan --redact=100 --ignore-gitleaks-allow
+
+  macos:
+    name: macOS / tests and app
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: make test
+      - run: make check-live
+      - run: make test-package
+      - run: bash macos/build.sh --app-only "$RUNNER_TEMP/app"
+
+  compatibility:
+    name: Windows / Swift interoperability and x64 verification
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      DAYPICK_AUDIT_NUGET: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
+      - run: make test-windows
+      - run: make check-windows
+
+  windows:
+    name: Windows / NuGet audit and WPF
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      DAYPICK_AUDIT_NUGET: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
+      - name: Audit and build native projects
+        shell: bash
+        run: |
+          for project in windows/Native/*/*.csproj; do
+            bash windows/Native/build.sh debug "$project"
+          done
+          bash windows/Native/build.sh release windows/Native/Desktop/Daypick.csproj
+          bash windows/Native/build.sh smoke windows/Native/Desktop/Daypick.csproj
+      - run: dotnet windows/Native/Tests/bin/Debug/net10.0/Tests.dll
+      - name: WPF and DPAPI in a temporary workspace
+        timeout-minutes: 3
+        run: dotnet windows/Native/Desktop/bin/Debug/net10.0-windows/win-x64/DaypickSmoke.dll

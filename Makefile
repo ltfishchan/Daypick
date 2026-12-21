@@ -39,7 +39,7 @@ test-windows:
 	bash windows/Native/test.sh
 
 check-windows:
-	dotnet build windows/Native/Desktop/Daypick.csproj -c Release -r win-x64 --self-contained true
+	bash windows/Native/build.sh release windows/Native/Desktop/Daypick.csproj
 	python3 -B -c "from windows.package import verify_native, HERE; verify_native(HERE / 'Native/Desktop/bin/Release/net10.0-windows/win-x64')"
 
 WINDOWS_ARGS = --version "$(VERSION)" --build "$(BUILD)"
