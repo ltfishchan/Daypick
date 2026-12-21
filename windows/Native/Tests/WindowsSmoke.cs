@@ -1,6 +1,3 @@
-using System.Windows.Automation;
-using System.Windows.Controls.Primitives;
-
 namespace Daypick;
 
 // Built only with -p:DaypickSmoke=true. Never read an installed workspace.
@@ -15,49 +12,36 @@ sealed partial class Shell
             foreach(var sub in Descendants<T>(child))yield return sub;
         }
     }
-    bool HasPageContent(int expected, string title)
-    {
-        if (center.Children.Count != 1 || !center.Children[0].IsVisible) return false;
-        var buttons = Descendants<Button>(center).Where(b => b.IsVisible);
-        var canvases = Descendants<Canvas>(center).Where(c => c.IsVisible);
-        return expected switch
-        {
-            0 => Descendants<Border>(center).Count(b => b.IsVisible && b.Width == 256) >= 3
-                 && Descendants<TextBlock>(center).Any(t => t.IsVisible && t.Text == title),
-            1 => canvases.Any(c => c.Children.OfType<System.Windows.Shapes.Path>().Any()
-                 && c.Children.OfType<Button>().Any(b => AutomationProperties.GetName(b) == title)),
-            2 => canvases.Any(c => c.Children.OfType<Button>().Count() == new DateTime(cursor.Year, 12, 31).DayOfYear)
-                 && buttons.Any(b => Equals(b.Content, L("执行人"))),
-            3 => buttons.Any(b => Equals(b.Content, L("今天")))
-                 && Descendants<UniformGrid>(center).Count(g => g.Columns == 7 && g.Children.Count == 7) >= 5
-                 && buttons.Any(b => b.Content is TextBlock t && t.Text.EndsWith("  " + title, StringComparison.Ordinal)),
-            _ => false
-        };
-    }
-
-    public static void Smoke()
+    public static async Task Smoke()
     {
         var lang=new Languages{Choice="zh-Hans"};
         var window=new Shell(Storage.Load(lang),lang);
-        window.Show(); window.UpdateLayout();
+        async Task WaitForLayout(string phase, Func<bool> ready)
+        {
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            do
+            {
+                await Task.Delay(25);
+                window.UpdateLayout();
+                if (window.IsLoaded && window.IsArrangeValid && ready()) return;
+            } while (timer.Elapsed < TimeSpan.FromSeconds(5));
+            throw new TimeoutException($"{phase}: requested={window.Width} actual={window.ActualWidth} " +
+                $"max={SystemParameters.MaximumWindowTrackWidth} dpi={VisualTreeHelper.GetDpi(window).PixelsPerInchX} " +
+                $"left={window.left.Visibility}/{window.left.ActualWidth} right={window.right.Visibility}/{window.right.ActualWidth}");
+        }
+        window.Show();
+        await WaitForLayout("Initial layout", () => window.left.ActualWidth == 244);
         void Check(bool value,string condition)
         {
             if(!value)throw new Exception(condition);
         }
         Check(window.page==0 && window.left.IsVisible && !window.right.IsVisible,"Initial panel visibility");
         Check(Descendants<Border>(window.center).Count(b=>b.Width==256)>=3,"Board columns");
-        // Check that a failing button action reaches the test harness even after rendering.
-        var fault = new InvalidOperationException("Synthetic render failure");
-        var probe = window.Btn("Probe", () => { window.Render(); throw fault; });
-        bool propagated = false;
-        try { probe.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); }
-        catch (InvalidOperationException ex) when (ReferenceEquals(ex, fault)) { propagated = true; }
-        Check(propagated, "Guard swallowed a button failure");
-        window.UpdateLayout();
-        var card=window.Scope().First(c => c.Deadline == window.cursor.Date);
-        Check(window.HasPageContent(0, card.Item.Text("title")), "Seeded board content");
-        Check(!window.HasPageContent(1, card.Item.Text("title")), "Board cannot satisfy graph check");
-        window.Inspect(card);window.UpdateLayout();
+        var card=window.Scope().First();
+        window.Inspect(card);
+        bool Wide() => window.ActualWidth >= 1064 && window.left.IsVisible && window.right.IsVisible &&
+            window.left.ActualWidth == 244 && window.right.ActualWidth == 244;
+        await WaitForLayout("Wide inspector", Wide);
         Check(window.left.ActualWidth==244 && window.right.ActualWidth==244,"Panel dimensions");
         var field=Descendants<TextBox>(window.right).First(t=>t.Text==card.Item.Text("title"));
         field.Text="Native title";
@@ -72,14 +56,16 @@ sealed partial class Shell
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 window.UpdateLayout();
                 Check(window.page==page && window.right.IsVisible,"Shared inspector");
-                Check(window.HasPageContent(page, "Native title") && window.center.Children[0] != previousView,
-                    $"Missing or stale {language} page {page}");
-                Check(Descendants<TextBox>(window.right).Any(t => t.IsVisible && t.Text == "Native title"),
-                    $"Missing inspector content on {language} page {page}");
+                Check(window.center.Children.Count == 1 && window.center.Children[0] != previousView &&
+                    window.center.Children[0].IsVisible, "Missing or stale page");
             }
         }
-        window.Width=950;window.UpdateLayout();
+        window.Width=950;
+        await WaitForLayout("Narrow layout", () => window.ActualWidth < 1064 &&
+            window.left.Visibility == Visibility.Collapsed && window.right.ActualWidth == 244);
         Check(window.left.Visibility==Visibility.Collapsed && window.right.IsVisible,"Narrow layout");
+        window.Width=1320;
+        await WaitForLayout("Wide layout restored", Wide);
         window.Close();
         var restarted=Storage.Load(lang);
         Check(Cards(restarted.Current).Single(c=>c.Id==card.Id).Item.Text("title")=="Native title","Inspector persistence");

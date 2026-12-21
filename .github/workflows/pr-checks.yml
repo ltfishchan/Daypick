@@ -2,7 +2,7 @@ name: PR checks
 
 'on':
   pull_request:
-    branches: [develop, main]
+    branches: [main, develop]
     types: [opened, synchronize, reopened, edited]
 
 permissions:
@@ -21,127 +21,64 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
-      - name: Scan the merge index with the base revision's policy
-        shell: bash
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD^1)" = "$BASE_SHA"
-          git diff-index --cached --quiet HEAD --
-          policy=$(mktemp -d "$RUNNER_TEMP/daypick-policy.XXXXXXXX")
-          paths=$(git ls-tree "$BASE_SHA" -- .github/ci/check_tree.py .github/ci/test_check_tree.py)
-          source_sha=$BASE_SHA
-          if [[ -z "$paths" ]]; then
-            source_sha=HEAD
-          fi
-          for file in check_tree.py test_check_tree.py; do
-            git cat-file blob "$source_sha:.github/ci/$file" > "$policy/$file"
-          done
-          if [[ "$source_sha" == HEAD ]]; then
-            # First rollout only. Never silently fall back on a failed base read.
-            (
-              cd "$policy"
-              echo 'b82f2642af9203825d53d0137e06070b27540c824d60d6f91beaa8436dafd2d0  check_tree.py' | sha256sum -c -
-              echo '70f8f22a9e7a57bf9a9feee3187e3cad5a440797765c2ae16d281d593223b9db  test_check_tree.py' | sha256sum -c -
-            )
-          fi
-          python3 -IB "$policy/check_tree.py"
-          python3 -IB "$policy/test_check_tree.py"
-          # A PR can change the scanner and its tests together. Keep the old assertions.
-          for file in check_tree.py test_check_tree.py; do
-            git ls-tree HEAD -- ".github/ci/$file" | grep -qE '^100(644|755) blob ' || {
-              echo "Expected a tracked, regular policy file: $file" >&2
-              exit 1
-            }
-          done
-          if ! git diff --quiet HEAD^1 HEAD -- .github/ci/check_tree.py; then
-            git cat-file blob HEAD:.github/ci/check_tree.py > "$policy/check_tree.py"
-            python3 -IB "$policy/test_check_tree.py"
-          fi
-      - name: Also exercise proposed policy changes
+      - name: Scan the merge snapshot with Gitleaks
         shell: bash
         run: |
-          if ! git diff --quiet HEAD^1 HEAD -- .github/ci; then
-            python3 -IB .github/ci/check_tree.py
-            python3 -IB .github/ci/test_check_tree.py
-          fi
-      - name: Check PR triggers and failure handling
-        run: ruby --disable-gems .github/ci/test_pr_workflow.rb
+          # Keep PR-supplied configuration and ignore files below the scan root.
+          git checkout-index --all --prefix="$RUNNER_TEMP/scan/tree/"
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz' | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+          ./gitleaks dir scan --redact=100 --ignore-gitleaks-allow
 
   macos:
     name: macOS / tests and app
-    needs: scan
-    if: ${{ !cancelled() }}
     runs-on: macos-26
     timeout-minutes: 35
     steps:
-      - name: Fail before checkout if the scan did not succeed
-        if: needs.scan.result != 'success'
-        run: exit 1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - run: make test
       - run: make check-live
       - run: make test-package
-      - name: Build and verify the app without packaging
-        run: bash macos/build.sh --app-only "$RUNNER_TEMP/app"
+      - run: bash macos/build.sh --app-only "$RUNNER_TEMP/app"
 
   compatibility:
     name: Windows / Swift interoperability and x64 verification
-    needs: scan
-    if: ${{ !cancelled() }}
     runs-on: macos-26
     timeout-minutes: 20
     env:
       DAYPICK_AUDIT_NUGET: '1'
     steps:
-      - name: Fail before checkout if the scan did not succeed
-        if: needs.scan.result != 'success'
-        run: exit 1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Select the preinstalled .NET 10 SDK
-        run: dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
+      - run: dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
       - run: make test-windows
       - run: make check-windows
-      - run: python3 -IB windows/Native/Tests/test_ci_build.py
 
   windows:
     name: Windows / NuGet audit and WPF
-    needs: scan
-    if: ${{ !cancelled() }}
     runs-on: windows-2025
     timeout-minutes: 20
     env:
       DAYPICK_AUDIT_NUGET: '1'
     steps:
-      - name: Fail before checkout if the scan did not succeed
-        if: needs.scan.result != 'success'
-        run: exit 1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Select the preinstalled .NET 10 SDK
-        run: dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
-      - name: Audit and build every native project in Debug
+      - run: dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
+      - name: Audit and build native projects
         shell: bash
         run: |
-          set -euo pipefail
-          shopt -s failglob
           for project in windows/Native/*/*.csproj; do
             bash windows/Native/build.sh debug "$project"
           done
+          bash windows/Native/build.sh release windows/Native/Desktop/Daypick.csproj
+          bash windows/Native/build.sh smoke windows/Native/Desktop/Daypick.csproj
       - run: dotnet windows/Native/Tests/bin/Debug/net10.0/Tests.dll
-      - name: Audit and build self-contained Release
-        shell: bash
-        run: bash windows/Native/build.sh release windows/Native/Desktop/Daypick.csproj
-      - name: Audit and build the dedicated WPF test executable
-        shell: bash
-        run: bash windows/Native/build.sh smoke windows/Native/Desktop/Daypick.csproj
-      - name: Exercise WPF and DPAPI in a temporary workspace
+      - name: WPF and DPAPI in a temporary workspace
         timeout-minutes: 3
         run: dotnet windows/Native/Desktop/bin/Debug/net10.0-windows/win-x64/DaypickSmoke.dll

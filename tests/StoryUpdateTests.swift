@@ -5,12 +5,17 @@ extension RepositorySyncTests {
     let address = "git@github.com:Example/Separate.git", pass = UUID().uuidString
     let remote = root.appendingPathComponent("stories.git")
     let keys = RepositoryKeys()
-    func client(_ name: String, delay: Duration = .seconds(30)) -> Store {
+    func client(_ name: String, delay: Duration? = nil) -> Store {
       let service = SyncService(secrets: keys) { dir, input in
         precondition(input == address)
         return try GitStore(folder: dir.appendingPathComponent("objects.git"), remote: remote.path)
       }
-      return Store(root: root.appendingPathComponent("separate-" + name), syncService: service, syncDelay: delay)
+      // A slow manual scenario must not turn pending edits into competing uploads.
+      let folder = root.appendingPathComponent("separate-" + name)
+      if let delay { return Store(root: folder, syncService: service, syncDelay: delay) }
+      let store = Store(root: folder, syncService: service)
+      store.manualStorySync = true
+      return store
     }
     func add(_ store: Store, _ name: String) -> String {
       precondition(store.change("project", ["name": name]))
@@ -149,6 +154,7 @@ extension RepositorySyncTests {
     precondition(full.content.contains("concurrent guest A") && full.content.contains("concurrent user A"))
     precondition(full.content.contains("B revision two") && full.content.contains("C revision two"))
     precondition(!full.content.contains("never linked"))
+    precondition(chooser.hasLocalChanges && !full.content.contains("pending local B"))
     let noChange = try await guest.updateStories(guest.sync)
     let same = try catalog(guest)
     precondition(!noChange && result.head == same.head)
@@ -201,12 +207,12 @@ extension RepositorySyncTests {
     precondition(restored.json == raw)
     // Two stories in one repository must keep independent local edits, unread
     // remote changes and merge bases, including across a restart.
-    let editor = client("editor", delay: .seconds(120))
+    let editor = client("editor")
     let left = add(editor, "Left"), right = add(editor, "Right")
     let privateStory = add(editor, "Private")
     try await editor.updateStories(SyncInfo(address: address), adding: [left, right], password: pass)
     precondition(editor.currentStoryTarget == nil)
-    let peer = client("peer", delay: .seconds(120))
+    let peer = client("peer")
     try await peer.updateStories(SyncInfo(address: address), joining: [left, right], password: pass)
     peer.select(left)
     task(peer, "incoming left")
@@ -229,7 +235,7 @@ extension RepositorySyncTests {
     editor.select(right)
     precondition(!editor.currentStoryHasUpdate)
     precondition(editor.updatingStory == nil && !editor.busy && editor.toast?.kind == .success)
-    let reboot = client("editor", delay: .seconds(120))
+    let reboot = client("editor")
     await reboot.checkForUpdates()
     precondition(reboot.hasSyncUpdate && reboot.hasLocalChanges)
     reboot.select(left)
@@ -274,7 +280,7 @@ extension RepositorySyncTests {
     precondition(!idle.hasLocalChanges && keys.read(address) == pass && idle.toast?.kind == .success)
     // Both clients use a temporary encrypted repository. Change an unrelated field
     // on the receiving client before merging a story-wide tag edit.
-    let writer = client("editor", delay: .seconds(120))
+    let writer = client("editor")
     writer.select(right)
     peer.select(right)
     let preset = writer.workspace!.tagChoices().first { $0.name == L("工作") }!

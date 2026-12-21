@@ -16,10 +16,10 @@ namespace Daypick;
 public partial class App : Application
 {
 #if DAYPICK_SMOKE
-    protected override void OnStartup(StartupEventArgs e)
+    protected override async void OnStartup(StartupEventArgs e)
     {
         ShutdownMode=ShutdownMode.OnExplicitShutdown;
-        try { Shell.Smoke(); Shutdown(0); }
+        try { await Shell.Smoke(); Shutdown(0); }
         catch(Exception ex) { Console.Error.WriteLine(ex); Shutdown(1); }
         finally { Directory.Delete(Storage.Root,true); }
     }
