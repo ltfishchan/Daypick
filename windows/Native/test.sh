@@ -13,8 +13,9 @@ export DAYPICK_TEST_PASSPHRASE="$(uuidgen)"
   xcrun swift macos/SignUpdate.swift "$scratch/input.enc" "$(cat "$scratch/public.txt")"
 )
 export DAYPICK_TEST_PUBLIC="$(cat "$scratch/public.txt")"
-dotnet run --project windows/Native/Tests -- "$scratch/input.enc" "$scratch/output.enc"
-dotnet build windows/Native/Sign
+bash windows/Native/build.sh debug windows/Native/Tests/Tests.csproj
+dotnet windows/Native/Tests/bin/Debug/net10.0/Tests.dll "$scratch/input.enc" "$scratch/output.enc"
+bash windows/Native/build.sh debug windows/Native/Sign/Sign.csproj
 HOME="$scratch" CFFIXED_USER_HOME="$scratch" dotnet windows/Native/Sign/bin/Debug/net10.0/Sign.dll "$scratch/output.enc" "$DAYPICK_TEST_PUBLIC"
 xcrun swiftc -swift-version 5 -D DAYPICK_TEST macos/Core/*.swift macos/Native/Vault.swift macos/Git.swift \
   windows/Native/Tests/ReadNative.swift -o "$scratch/check"
