@@ -16,6 +16,7 @@ sealed partial class Shell
     {
         var lang=new Languages{Choice="zh-Hans"};
         var window=new Shell(Storage.Load(lang),lang);
+        var viewport = window.panelViewport;
         async Task WaitForLayout(string phase, Func<bool> ready)
         {
             var timer = System.Diagnostics.Stopwatch.StartNew();
@@ -23,9 +24,14 @@ sealed partial class Shell
             {
                 await Task.Delay(25);
                 window.UpdateLayout();
-                if (window.IsLoaded && window.IsArrangeValid && ready()) return;
+                if (window.IsLoaded && window.IsArrangeValid && viewport.IsVisible &&
+                    viewport.IsMeasureValid && viewport.IsArrangeValid && ready())
+                {
+                    Console.WriteLine($"{phase}: window={window.ActualWidth} viewport={viewport.ActualWidth}");
+                    return;
+                }
             } while (timer.Elapsed < TimeSpan.FromSeconds(5));
-            throw new TimeoutException($"{phase}: requested={window.Width} actual={window.ActualWidth} " +
+            throw new TimeoutException($"{phase}: window={window.ActualWidth} requested={viewport.Width} actual={viewport.ActualWidth} " +
                 $"max={SystemParameters.MaximumWindowTrackWidth} dpi={VisualTreeHelper.GetDpi(window).PixelsPerInchX} " +
                 $"left={window.left.Visibility}/{window.left.ActualWidth} right={window.right.Visibility}/{window.right.ActualWidth}");
         }
@@ -39,8 +45,15 @@ sealed partial class Shell
         Check(Descendants<Border>(window.center).Count(b=>b.Width==256)>=3,"Board columns");
         var card=window.Scope().First();
         window.Inspect(card);
-        bool Wide() => window.ActualWidth >= 1064 && window.left.IsVisible && window.right.IsVisible &&
-            window.left.ActualWidth == 244 && window.right.ActualWidth == 244;
+        if (viewport != window)
+        {
+            await WaitForLayout("Constrained inspector", () => viewport.ActualWidth == SystemParameters.MaximumWindowTrackWidth &&
+                viewport.ActualWidth < 1064 && window.left.Visibility == Visibility.Collapsed &&
+                window.right.IsVisible && window.right.ActualWidth == 244);
+            viewport.Width = 1320;
+        }
+        bool Wide() => (viewport == window ? viewport.ActualWidth >= 1064 : viewport.ActualWidth == 1320) &&
+            window.left.IsVisible && window.right.IsVisible && window.left.ActualWidth == 244 && window.right.ActualWidth == 244;
         await WaitForLayout("Wide inspector", Wide);
         Check(window.left.ActualWidth==244 && window.right.ActualWidth==244,"Panel dimensions");
         var field=Descendants<TextBox>(window.right).First(t=>t.Text==card.Item.Text("title"));
@@ -60,11 +73,12 @@ sealed partial class Shell
                     window.center.Children[0].IsVisible, "Missing or stale page");
             }
         }
-        window.Width=950;
-        await WaitForLayout("Narrow layout", () => window.ActualWidth < 1064 &&
+        viewport.Width = 950;
+        await WaitForLayout("Narrow layout", () => viewport.ActualWidth < 1064 &&
+            (viewport == window || viewport.ActualWidth == 950) &&
             window.left.Visibility == Visibility.Collapsed && window.right.ActualWidth == 244);
         Check(window.left.Visibility==Visibility.Collapsed && window.right.IsVisible,"Narrow layout");
-        window.Width=1320;
+        viewport.Width = 1320;
         await WaitForLayout("Wide layout restored", Wide);
         window.Close();
         var restarted=Storage.Load(lang);

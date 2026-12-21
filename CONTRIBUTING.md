@@ -19,7 +19,7 @@ Fork 本仓库，从 `develop` 创建自己的工作分支并完成修改。将�
 - **密钥**。Linux 使用 [Gitleaks 8.30.1](https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1) 的默认规则检查跟踪文件，执行前核对压缩包 SHA-256。扫描根目录位于检出目录外，忽略行内放行注释，日志启用脱敏。范围不含提交历史，也不替代本地的个人信息、工作区和备份检查。
 - **macOS**。运行 `make test`、`make check-live`、`make test-package` 并构建验证应用。
 - **跨平台**。在 macOS 运行 `make test-windows` 和 `make check-windows`，验证 Swift 与 C# 互通和 Windows x64 构建。
-- **Windows**。运行 .NET 测试、自包含 Release 构建和真实窗口的 WPF、DPAPI 冒烟测试。双栏断言需要窗口实际宽度达到 1064 DIP，超时会报告尺寸和 DPI。
+- **Windows**。运行 .NET 测试、自包含 Release 构建和真实窗口的 WPF、DPAPI 冒烟测试。若桌面限制窗口宽度低于 1064 DIP，冒烟测试在窗口内缩放同一套 WPF 内容，仍检查宽屏、窄屏和双栏恢复。
 
 两个 .NET 作业使用预装的 .NET 10 SDK。[构建脚本](windows/Native/build.sh) 按每次构建的实际参数从 nuget.org 还原并审计直接和传递依赖，低危及以上已知漏洞和还原警告均阻断构建。还原成功后立即用相同参数执行 `--no-restore` 构建。
 

@@ -8,6 +8,7 @@ sealed partial class Shell : Window
     readonly Languages lang;
     readonly string[] pages = ["看板", "主支线图", "热力图", "日历"];
     readonly string[] symbols = ["▥", "⑂", "▦", "▣"];
+    readonly FrameworkElement panelViewport;
     readonly Grid center = new(), left = new(), right = new();
     readonly ContentControl bar = new(), notice = new();
     readonly DispatcherTimer hide = new() { Interval = TimeSpan.FromSeconds(4) };
@@ -33,9 +34,20 @@ sealed partial class Shell : Window
         root.Children.Add(Dock(host, bar));
         notice.HorizontalAlignment = HorizontalAlignment.Right; notice.VerticalAlignment = VerticalAlignment.Top;
         notice.Margin = new Thickness(0, 52, 10, 0); notice.MaxWidth = 390;
-        root.Children.Add(notice); Content = root;
+        root.Children.Add(notice);
+        FrameworkElement content = root;
+        panelViewport = this;
+#if DAYPICK_SMOKE
+        // Scale the real shell on desktops that cannot fit the two-panel layout.
+        if (SystemParameters.MaximumWindowTrackWidth < 1064)
+        {
+            panelViewport = new Border { Child = root, Width = SystemParameters.MaximumWindowTrackWidth, Height = this.Height };
+            content = new Viewbox { Child = panelViewport };
+        }
+#endif
+        Content = content;
         hide.Tick += (_, _) => { hide.Stop(); notice.Content = null; };
-        SizeChanged += (_, _) => Panels();
+        panelViewport.SizeChanged += (_, _) => Panels();
         PreviewKeyDown += (_, e) =>
         {
             if (busy) return;
@@ -65,7 +77,7 @@ sealed partial class Shell : Window
     }
     void Panels()
     {
-        left.Visibility = sidebar && (!details || ActualWidth >= 1064) ? Visibility.Visible : Visibility.Collapsed;
+        left.Visibility = sidebar && (!details || panelViewport.ActualWidth >= 1064) ? Visibility.Visible : Visibility.Collapsed;
         right.Visibility = details ? Visibility.Visible : Visibility.Collapsed;
     }
     void Toast(string message, bool canUndo = false)
@@ -159,7 +171,7 @@ sealed partial class Shell : Window
     {
         var grid = GridOf(0, -1, 0); grid.Margin = new Thickness(0, 4, 0, 10);
         var a = Stack(true);
-        a.Children.Add(Btn("◧", () => { if (details && ActualWidth < 1064) { details = false; sidebar = true; } else sidebar = !sidebar; Panels(); }, false, L("显示边栏")));
+        a.Children.Add(Btn("◧", () => { if (details && panelViewport.ActualWidth < 1064) { details = false; sidebar = true; } else sidebar = !sidebar; Panels(); }, false, L("显示边栏")));
         var story = PopupButton(w.Current.Text("name") + "  ⌄", Stories); story.MaxWidth = 200; a.Children.Add(story);
         Add(grid, a, 0);
         var mid = Stack(true);
